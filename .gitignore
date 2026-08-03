@@ -81,3 +81,6 @@ fastlane/test_output
 
 iOSInjectionProject/
 .DS_Store
+
+# Xcode-generated package workspace state; not part of the sources.
+.swiftpm/
