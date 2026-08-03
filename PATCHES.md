@@ -38,6 +38,21 @@ Notes:
 **Verification.** `swift package describe` succeeds; iOS Simulator `xcodebuild build` and
 `xcodebuild test` succeed (see P002 for the fix that was required to reach a green build).
 
+**API surface.** The SwiftPM product exposes the same API as the existing Xcode framework
+target. Compared with `swift-api-digester -dump-sdk` (iOS Simulator, arm64, iOS 17):
+
+| Build | Public declarations |
+|---|---|
+| `TinodeSDK.xcodeproj` framework | 1132 |
+| SwiftPM `TinodeSDK` product | 1104 |
+
+Every SwiftPM declaration is present in the framework build (SwiftPM-only: 0). The 28
+framework-only entries are not SDK API: 26 are compiler built-in SIMD/C typealiases
+(`__Float16x4_t`, `__NSConstantString`, …) pulled in through the umbrella header, and 2 are
+the framework version symbols `TinodeSDKVersionNumber` / `TinodeSDKVersionString` generated
+from `TinodeSDK.h`. Packaging as a SwiftPM library therefore neither adds nor removes any
+Tinode API; it only drops the Objective-C framework wrapper symbols.
+
 **Upstream status.** Not yet submitted. Candidate for upstream contribution.
 
 **Removable after upstream merge.** Yes, if upstream adds an equivalent manifest.
@@ -72,6 +87,11 @@ happens to mask.
 
 **Change.** One added `import UIKit`, plus a comment explaining why the import must be
 file-local. No behaviour change: the same type is already used at these call sites.
+The file header additionally carries the Apache-2.0 §4(b) modification notice.
+
+**Licence.** `LICENSE` is byte-identical to upstream and is left untouched. Upstream ships
+no `NOTICE` file at the pinned commit, so none is fabricated here. This is the only modified
+upstream file; `Package.swift`, `PATCHES.md` and the CI workflow are additions.
 
 **Verification.**
 

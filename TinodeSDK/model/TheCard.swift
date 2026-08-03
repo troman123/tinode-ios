@@ -3,6 +3,10 @@
 //
 //  Copyright © 2019-2022 Tinode LLC. All rights reserved.
 //
+//  NOTICE: This file has been modified from the original distributed by Tinode LLC.
+//  Change: added a file-local `import UIKit` (see below). No behaviour change.
+//  Licensed under the Apache License, Version 2.0; see LICENSE. Details in PATCHES.md.
+//
 
 import Foundation
 // `Photo` and `TheCard` reference UIImage directly (cachedImage, init(image:),
