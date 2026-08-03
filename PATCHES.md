@@ -116,6 +116,11 @@ at `TinodeSDK/model/Drafty.swift:8`. This is expected: the SDK genuinely depends
 (see P002). The supported verification path is an iOS or iOS Simulator build. This entry is
 recorded so the failure is not mistaken for a regression.
 
+**Opening the package in Xcode.** `platforms:` only declares a minimum version; it does not
+stop Xcode from offering a macOS destination. A package opened with `xed Package.swift`
+defaults its run destination to *My Mac*, so pressing Build/Test straight away reproduces the
+failure above. Switch the destination to any iOS Simulator first.
+
 ---
 
 ## Upstream sync procedure
