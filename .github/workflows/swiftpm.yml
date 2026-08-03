@@ -1,0 +1,66 @@
+# Verifies that the SwiftPM manifest added by this fork stays buildable.
+#
+# The package root cannot be handed to xcodebuild directly: the repository root also holds
+# three .xcodeproj bundles, so xcodebuild refuses to pick a target ("contains 3 projects").
+# The job therefore assembles a scratch package root containing only Package.swift plus
+# symlinks to the source directories. It compiles exactly the same sources — no copy, no
+# separate manifest.
+#
+# macOS host builds are intentionally not gated: TinodeSDK depends on UIKit, so the host
+# build fails by design (see PATCHES.md). iOS Simulator is the supported path.
+
+name: SwiftPM
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Describe package
+        run: swift package describe
+
+      - name: Assemble unambiguous package root
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkgroot"
+          cp Package.swift "$RUNNER_TEMP/pkgroot/"
+          ln -s "$GITHUB_WORKSPACE/TinodeSDK" "$RUNNER_TEMP/pkgroot/TinodeSDK"
+          ln -s "$GITHUB_WORKSPACE/TinodeSDKTests" "$RUNNER_TEMP/pkgroot/TinodeSDKTests"
+
+      - name: Select a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          # Pick any available iPhone simulator rather than pinning a model, so the job does
+          # not break when the runner image rotates its device set.
+          udid=$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for v in d.values() for x in v if x["name"].startswith("iPhone")))')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Build (iOS Simulator)
+        working-directory: ${{ runner.temp }}/pkgroot
+        run: |
+          xcodebuild build \
+            -scheme TinodeSDK \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"
+
+      - name: Test (iOS Simulator)
+        working-directory: ${{ runner.temp }}/pkgroot
+        run: |
+          xcodebuild test \
+            -scheme TinodeSDK \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"

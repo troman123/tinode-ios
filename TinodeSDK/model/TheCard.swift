@@ -5,6 +5,11 @@
 //
 
 import Foundation
+// `Photo` and `TheCard` reference UIImage directly (cachedImage, init(image:),
+// var image, init(fn:avatar:note:)). The import is required here: relying on the
+// UIKit import in another file of the same module only resolves under whole-module
+// compilation, so the module fails to build in incremental mode (e.g. SwiftPM).
+import UIKit
 
 public class Photo: Codable {
     public static let kDefaultType = "png"
