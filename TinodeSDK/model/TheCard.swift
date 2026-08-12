@@ -4,16 +4,36 @@
 //  Copyright © 2019-2022 Tinode LLC. All rights reserved.
 //
 //  NOTICE: This file has been modified from the original distributed by Tinode LLC.
-//  Change: added a file-local `import UIKit` (see below). No behaviour change.
+//  Change: added a UIKit/AppKit image type adapter for shared iOS/macOS builds.
 //  Licensed under the Apache License, Version 2.0; see LICENSE. Details in PATCHES.md.
 //
 
 import Foundation
-// `Photo` and `TheCard` reference UIImage directly (cachedImage, init(image:),
-// var image, init(fn:avatar:note:)). The import is required here: relying on the
-// UIKit import in another file of the same module only resolves under whole-module
-// compilation, so the module fails to build in incremental mode (e.g. SwiftPM).
+#if canImport(UIKit)
 import UIKit
+public typealias TinodeNativeImage = UIImage
+#elseif canImport(AppKit)
+import AppKit
+public typealias TinodeNativeImage = NSImage
+#endif
+
+private func tinodePNGData(_ image: TinodeNativeImage) -> Data? {
+    #if canImport(UIKit)
+    return image.pngData()
+    #elseif canImport(AppKit)
+    guard let tiff = image.tiffRepresentation,
+          let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+    return bitmap.representation(using: .png, properties: [:])
+    #endif
+}
+
+private func tinodeImage(data: Data) -> TinodeNativeImage? {
+    #if canImport(UIKit)
+    return UIImage(data: data)
+    #elseif canImport(AppKit)
+    return NSImage(data: data)
+    #endif
+}
 
 public class Photo: Codable {
     public static let kDefaultType = "png"
@@ -28,7 +48,7 @@ public class Photo: Codable {
     public let width: Int?
     public let height: Int?
     // Cached decoded image (not serialized).
-    private var cachedImage: UIImage?
+    private var cachedImage: TinodeNativeImage?
 
     private enum CodingKeys: String, CodingKey {
         case type, data, ref, width, height
@@ -59,15 +79,15 @@ public class Photo: Codable {
         self.init(type: type, data: nil, ref: ref, width: nil, height: nil)
     }
 
-    convenience public init(image: UIImage) {
-        self.init(type: Photo.kDefaultType, data: image.pngData(), ref: nil, width: Int(image.size.width), height: Int(image.size.height))
+    convenience public init(image: TinodeNativeImage) {
+        self.init(type: Photo.kDefaultType, data: tinodePNGData(image), ref: nil, width: Int(image.size.width), height: Int(image.size.height))
         self.cachedImage = image
     }
 
-    public var image: UIImage? {
+    public var image: TinodeNativeImage? {
         if cachedImage == nil {
             guard let data = self.data else { return nil }
-            cachedImage = UIImage(data: data)
+            cachedImage = tinodeImage(data: data)
         }
         return cachedImage
     }
@@ -170,7 +190,7 @@ public class TheCard: Codable, Mergeable {
 
     }
 
-    public init(fn: String?, avatar: UIImage?, note: String? = nil) {
+    public init(fn: String?, avatar: TinodeNativeImage?, note: String? = nil) {
         self.fn = fn
         self.note = note
 

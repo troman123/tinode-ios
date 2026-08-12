@@ -5,7 +5,6 @@
 //
 
 import Foundation
-import UIKit
 
 public enum DraftyError: Error {
     case illegalArgument(String)

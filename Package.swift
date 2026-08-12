@@ -18,14 +18,12 @@ import PackageDescription
 let package = Package(
     name: "TinodeSDK",
 
-    // iOS only, and this is a hard source-level constraint rather than a packaging choice:
-    // TinodeSDK/model/TheCard.swift stores and decodes avatars as `UIImage`
-    // (see `cachedImage`, `init(image:)`, `var image`, `init(fn:avatar:note:)`), and UIKit
-    // is unavailable on macOS. Declaring macOS here would advertise a platform on which the
-    // target cannot compile. `swift build` / `swift test` run on a macOS host therefore fail
-    // by design; the supported verification path is an iOS (or iOS Simulator) build.
+    // The protocol/model/network implementation is shared by iOS and macOS. The only former
+    // UIKit dependency was avatar image encoding in TheCard.swift; that file now uses a thin
+    // UIKit/AppKit type adapter without forking any SDK business or wire behaviour.
     platforms: [
-        .iOS(.v17)
+        .iOS(.v17),
+        .macOS(.v14)
     ],
 
     products: [

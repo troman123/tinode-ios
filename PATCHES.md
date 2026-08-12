@@ -29,9 +29,8 @@ Notes:
 
 - `TinodeSDK/Info.plist` and `TinodeSDK/TinodeSDK.h` are excluded — they belong to the Xcode
   framework target. Leaving them in place makes SwiftPM fail with "found unhandled resource".
-- Platform is declared as iOS only. This is a source-level constraint, not a packaging
-  preference: `TinodeSDK/model/TheCard.swift` uses `UIImage`, which is unavailable on macOS.
-  `swift build` / `swift test` on a macOS host therefore fail by design.
+- The original manifest was iOS-only. P003 removes the image-type blocker and now declares
+  both iOS 17 and macOS 14 without changing the SwiftPM product shape.
 - `TinodiosDB/` is intentionally **not** exposed as a product. It depends on SQLite.swift and
   SwiftKeychainWrapper (see `Podfile`) and needs its own dependency and licence review first.
 
@@ -85,13 +84,14 @@ This reproduces on an **iOS Simulator** build, so it is not a macOS-only or Swif
 artefact — it is a latent defect in the source that the existing Xcode target configuration
 happens to mask.
 
-**Change.** One added `import UIKit`, plus a comment explaining why the import must be
-file-local. No behaviour change: the same type is already used at these call sites.
-The file header additionally carries the Apache-2.0 §4(b) modification notice.
+**Change.** This patch originally added one file-local `import UIKit`. P003 supersedes that
+specific implementation with a UIKit/AppKit image adapter while preserving the same public
+avatar convenience semantics. The file header continues to carry the Apache-2.0 §4(b)
+modification notice.
 
 **Licence.** `LICENSE` is byte-identical to upstream and is left untouched. Upstream ships
-no `NOTICE` file at the pinned commit, so none is fabricated here. This is the only modified
-upstream file; `Package.swift`, `PATCHES.md` and the CI workflow are additions.
+no `NOTICE` file at the pinned commit, so none is fabricated here. Modified upstream files
+are disclosed by P002/P003; `Package.swift`, `PATCHES.md` and the CI workflow are additions.
 
 **Verification.**
 
@@ -111,10 +111,8 @@ in the upstream tree and is independent of any packaging decision.
 
 ## Known platform limitation (not a patch)
 
-`swift build` and `swift test` executed on a macOS host fail with `no such module 'UIKit'`
-at `TinodeSDK/model/Drafty.swift:8`. This is expected: the SDK genuinely depends on UIKit
-(see P002). The supported verification path is an iOS or iOS Simulator build. This entry is
-recorded so the failure is not mistaken for a regression.
+The core SDK now builds on iOS and macOS after P003. `TinodiosDB/` remains outside the
+SwiftPM product and has not been audited or adapted for macOS.
 
 **Opening the package in Xcode.** `platforms:` only declares a minimum version; it does not
 stop Xcode from offering a macOS destination. A package opened with `xed Package.swift`
@@ -131,3 +129,28 @@ failure above. Switch the destination to any iOS Simulator first.
 4. Re-run: `swift package describe`, iOS Simulator `xcodebuild build` and `xcodebuild test`.
 5. Update this ledger (baseline commit, verification results, upstream status).
 6. Only then update the consuming project's lock file to the new 40-character SHA.
+
+---
+
+## P003 — Share the core SDK between iOS and macOS
+
+| Field | Value |
+|---|---|
+| Files | `Package.swift`, `TinodeSDK/model/Drafty.swift`, `TinodeSDK/model/TheCard.swift` |
+| Type | Platform compatibility (generic) |
+| Upstream baseline | `a4db1251549c40b7aa4f269cd79234eb4c07baff` |
+
+**Reason.** The networking, Topic, message and protocol implementation is platform-neutral.
+The only source-level blocker was avatar convenience API use of `UIImage`, plus an unused
+UIKit import in `Drafty.swift`. Maintaining a second macOS IM implementation would fork the
+protocol and state semantics for an image-type difference.
+
+**Change.** `TheCard.swift` exposes one `TinodeNativeImage` alias backed by `UIImage` on
+UIKit and `NSImage` on AppKit. PNG encode/decode is a file-local platform adapter. Drafty
+removes its unused UIKit import, and the SwiftPM manifest declares iOS 17 and macOS 14.
+No wire model, Topic state, authentication or message behaviour changes.
+
+**Verification.** `swift build` on macOS completes successfully. The consuming app must
+still run both iOS Simulator/device and macOS target builds before this patch is locked.
+
+**Upstream status.** Not yet submitted. Generic upstream candidate.
