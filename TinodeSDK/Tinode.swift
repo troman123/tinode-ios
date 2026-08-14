@@ -3,6 +3,8 @@
 //
 //  Copyright © 2019-2025 Tinode LLC. All rights reserved.
 //
+//  Modified in this fork to expose a public automatic-reconnect opt-out while
+//  preserving the upstream default behavior.
 
 import Foundation
 
@@ -349,6 +351,7 @@ public class Tinode {
     private var loginCredentials: LoginCredentials?
     private var autoLogin: Bool = false
     private var loginInProgress: Bool = false
+    private var reconnectAutomatically: Bool = true
     // Queue to execute state-mutating operations on.
     private let operationsQueue = DispatchQueue(label: "co.tinode.operations")
 
@@ -1165,13 +1168,29 @@ public class Tinode {
     }
 
     @discardableResult
-    public func connect(to hostName: String, useTLS: Bool, inBackground bkg: Bool) throws -> PromisedReply<ServerMessage>? {
+    public func connect(
+        to hostName: String,
+        useTLS: Bool,
+        inBackground bkg: Bool,
+        reconnectAutomatically: Bool = true
+    ) throws -> PromisedReply<ServerMessage>? {
         try operationsQueue.sync {
-            return try connectThreadUnsafe(to: hostName, useTLS: useTLS, inBackground: bkg)
+            self.reconnectAutomatically = reconnectAutomatically
+            return try connectThreadUnsafe(
+                to: hostName,
+                useTLS: useTLS,
+                inBackground: bkg,
+                reconnectAutomatically: reconnectAutomatically
+            )
         }
     }
 
-    private func connectThreadUnsafe(to hostName: String, useTLS: Bool, inBackground bkg: Bool) throws -> PromisedReply<ServerMessage>? {
+    private func connectThreadUnsafe(
+        to hostName: String,
+        useTLS: Bool,
+        inBackground bkg: Bool,
+        reconnectAutomatically: Bool
+    ) throws -> PromisedReply<ServerMessage>? {
         if isConnected {
             Tinode.log.debug("Tinode is already connected")
             return PromisedReply<ServerMessage>(value: ServerMessage())
@@ -1190,14 +1209,19 @@ public class Tinode {
         }
         let connectedPromise = PromisedReply<ServerMessage>()
         connectionListener!.addPromise(promise: connectedPromise)
-        try connection!.connect(withParam: bkg)
+        try connection!.connect(reconnectAutomatically: reconnectAutomatically, withParam: bkg)
         return connectedPromise
     }
 
     // Connect with saved connection params (host name and tls settings).
     @discardableResult
     private func connect(inBackground bkg: Bool) throws -> PromisedReply<ServerMessage>? {
-        return try connectThreadUnsafe(to: self.hostName, useTLS: self.useTLS, inBackground: bkg)
+        return try connectThreadUnsafe(
+            to: self.hostName,
+            useTLS: self.useTLS,
+            inBackground: bkg,
+            reconnectAutomatically: reconnectAutomatically
+        )
     }
 
     // Make sure connection is either already established or being established:
@@ -1234,7 +1258,10 @@ public class Tinode {
             // autoreconnect is not enabled.
             if reconnectInteractive || !connection!.isWaitingToConnect {
                 do {
-                    try connection!.connect(reconnectAutomatically: true, withParam: nil)
+                    try connection!.connect(
+                        reconnectAutomatically: reconnectAutomatically,
+                        withParam: nil
+                    )
                     return true
                 } catch {
                     return false

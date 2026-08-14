@@ -154,3 +154,33 @@ No wire model, Topic state, authentication or message behaviour changes.
 still run both iOS Simulator/device and macOS target builds before this patch is locked.
 
 **Upstream status.** Not yet submitted. Generic upstream candidate.
+
+---
+
+## P004 — Expose an automatic reconnect opt-out
+
+| Field | Value |
+|---|---|
+| Files | `TinodeSDK/Tinode.swift` |
+| Type | Connection policy API (additive; generic) |
+| Upstream baseline | `a4db1251549c40b7aa4f269cd79234eb4c07baff` |
+
+**Reason.** Applications which own a process-wide reconnect policy need to disable the
+SDK's private exponential reconnect loop. Without a public opt-out, an application retry
+loop and the SDK loop can race, amplify reconnect storms, and apply different backoff
+curves.
+
+**Change.** `Tinode.connect` accepts `reconnectAutomatically`, defaulting to `true` so all
+existing callers retain upstream behavior. The value is forwarded to the existing internal
+`Connection.connect(reconnectAutomatically:withParam:)` API and retained for explicit
+`reconnectNow` calls, so a manual attempt cannot silently re-enable the SDK scheduler.
+No application endpoint, credential, token lifecycle, or product-specific retry rule is
+added to the fork.
+
+**Verification.** The consuming FriendshipIM app builds both iOS and macOS against the
+opt-out, and its deterministic reconnect tests verify that only the application scheduler
+owns the `1/2/4/8/16/30` second retry curve.
+
+**Upstream status.** Not yet submitted. Generic upstream candidate.
+
+**Removable after upstream merge.** Yes.
