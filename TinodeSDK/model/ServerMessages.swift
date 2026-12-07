@@ -3,6 +3,7 @@
 //  ios
 //
 //  Copyright © 2019 Tinode. All rights reserved.
+//  Modified 2026: P006 structured delete metadata (ctrl/meta.del/pres.del).
 //
 
 import Foundation
@@ -65,8 +66,42 @@ public class MsgServerCtrl: Codable {
         return nil
     }
 
+    /// Parses an array of `MsgRange` objects from `params[key]` (e.g. `params["delseq"]`).
+    public func getMsgRangeArrayParam(for key: String) -> [MsgRange]? {
+        guard case let .array(items)? = params?[key] else {
+            return nil
+        }
+        var ranges: [MsgRange] = []
+        ranges.reserveCapacity(items.count)
+        for item in items {
+            guard case let .dict(dict) = item,
+                  let low = dict["low"]?.asInt() else {
+                continue
+            }
+            let hi = dict["hi"]?.asInt()
+            ranges.append(MsgRange(low: low, hi: hi))
+        }
+        return ranges
+    }
+
+    public var delIdParam: Int? {
+        getIntParam(for: "del")
+    }
+
+    public var delSeqParam: [MsgRange]? {
+        getMsgRangeArrayParam(for: "delseq")
+    }
+
+    public var rootSeqParam: Int? {
+        getIntParam(for: "root_seq")
+    }
+
+    public var actorParam: String? {
+        getStringParam(for: "actor")
+    }
+
     // Testing only.
-    internal init(id: String?, topic: String?, code: Int, text: String, ts: Date, params: [String: JSONValue]?) {
+    public init(id: String?, topic: String?, code: Int, text: String, ts: Date, params: [String: JSONValue]?) {
         self.id = id
         self.topic = topic
         self.code = code
@@ -76,9 +111,72 @@ public class MsgServerCtrl: Codable {
     }
 }
 
+/// Structured delete transaction entry returned inside `{meta del.entries}`.
+public class DelEntry: Codable {
+    public let delid: Int
+    public let hard: Bool
+    public let actor: String?
+    public let rootSeq: Int?
+    public let delseq: [MsgRange]?
+
+    private enum CodingKeys: String, CodingKey {
+        case delid, hard, actor, delseq
+        case rootSeq = "root_seq"
+    }
+
+    public init(delid: Int, hard: Bool, actor: String? = nil, rootSeq: Int? = nil, delseq: [MsgRange]? = nil) {
+        self.delid = delid
+        self.hard = hard
+        self.actor = actor
+        self.rootSeq = rootSeq
+        self.delseq = delseq
+    }
+
+    required public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.delid = try container.decode(Int.self, forKey: .delid)
+        self.hard = (try? container.decode(Bool.self, forKey: .hard)) ?? false
+        self.actor = try? container.decode(String.self, forKey: .actor)
+        self.rootSeq = try? container.decode(Int.self, forKey: .rootSeq)
+        self.delseq = try? container.decode([MsgRange].self, forKey: .delseq)
+    }
+}
+
 public class DelValues: Codable {
-    let clear: Int
-    let delseq: [MsgRange]
+    public let clear: Int
+    public let delseq: [MsgRange]
+    public let entries: [DelEntry]?
+    public let hasMore: Bool?
+    public let serverDel: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case clear, delseq, entries
+        case hasMore = "has_more"
+        case serverDel = "server_del"
+    }
+
+    public init(
+        clear: Int,
+        delseq: [MsgRange],
+        entries: [DelEntry]? = nil,
+        hasMore: Bool? = nil,
+        serverDel: Int? = nil
+    ) {
+        self.clear = clear
+        self.delseq = delseq
+        self.entries = entries
+        self.hasMore = hasMore
+        self.serverDel = serverDel
+    }
+
+    required public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.clear = (try? container.decode(Int.self, forKey: .clear)) ?? 0
+        self.delseq = (try? container.decode([MsgRange].self, forKey: .delseq)) ?? []
+        self.entries = try? container.decode([DelEntry].self, forKey: .entries)
+        self.hasMore = try? container.decode(Bool.self, forKey: .hasMore)
+        self.serverDel = try? container.decode(Int.self, forKey: .serverDel)
+    }
 }
 
 public class MsgServerMeta: Codable {
@@ -230,10 +328,19 @@ public class MsgServerPres: Codable {
     public var seq: Int?
     public var clear: Int?
     public var delseq: [MsgRange]?
+    public var hard: Bool?
+    public var rootSeq: Int?
     public var ua: String?
     public var act: String?
     public var tgt: String?
     public var dacs: AccessChange?
+
+    private enum CodingKeys: String, CodingKey {
+        case topic, src, what, seq, clear, delseq, hard, ua, act, tgt, dacs
+        case rootSeq = "root_seq"
+    }
+
+    public init() {}
 
     static func parseWhat(what: String?) -> What {
         guard let what = what else {
@@ -288,11 +395,17 @@ public class ServerMessage: Codable {
     // RFC 7231 HTTP status messages
     // https://tools.ietf.org/html/rfc7231#section-6
     public static let kStatusOk                  = 200 // 6.3.1
+    public static let kStatusNoContent           = 204 // 6.3.5
     public static let kStatusResetContent        = 205 // 6.3.6
     public static let kStatusMultipleChoices     = 300 // 6.4.1
     public static let kStatusSeeOther            = 303 // 6.4.4
+    public static let kStatusNotModified         = 304 // 6.4.5
     public static let kStatusBadRequest          = 400 // 6.5.1
-    public static let kStatusUnauthorized        = 401 // 3.1
+    public static let kStatusUnauthorized        = 401 // 6.5.2
+    public static let kStatusForbidden           = 403 // 6.5.3
+    public static let kStatusNotFound            = 404 // 6.5.4
+    public static let kStatusConflict            = 409 // 6.5.8
+    public static let kStatusUnprocessableEntity = 422 // RFC 4918
     public static let kStatusInternalServerError = 500 // 6.6.1
     public static let kStatusServiceUnavailable  = 503 // 6.6.4
     public static let kStatusGatewayTimeout      = 504 // 6.6.5

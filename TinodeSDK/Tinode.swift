@@ -3,8 +3,11 @@
 //
 //  Copyright © 2019-2025 Tinode LLC. All rights reserved.
 //
-//  Modified in this fork to expose a public automatic-reconnect opt-out while
-//  preserving the upstream default behavior.
+//  Modified in this fork:
+//  - P004: expose a public automatic-reconnect opt-out preserving upstream defaults.
+//  - P005: bound outbound debug payload logging.
+//  - P006: float-compatible server limit parsing.
+//
 
 import Foundation
 
@@ -503,6 +506,11 @@ public class Tinode {
         return self.serverParams?[key]?.asInt64() ?? defVal
     }
 
+    /// Reads a numeric server parameter as `Double` (accepts JSON integers and floats, e.g. `msgDelAge`).
+    public func getServerDoubleLimit(for key: String, withDefault defVal: Double) -> Double {
+        return self.serverParams?[key]?.asDouble() ?? defVal
+    }
+
     public func getServerParam(for key: String) -> JSONValue? {
         return self.serverParams?[key]
     }
@@ -670,7 +678,11 @@ public class Tinode {
             throw TinodeError.notConnected("Attempted to send msg to a closed connection.")
         }
         let jsonData = try Tinode.jsonEncoder.encode(msg)
-        Tinode.log.debug("out: %@", String(decoding: jsonData, as: UTF8.self))
+        if jsonData.count <= 2048 {
+            Tinode.log.debug("out: %@", String(decoding: jsonData, as: UTF8.self))
+        } else {
+            Tinode.log.debug("out: <payload %d bytes>", jsonData.count)
+        }
         conn.send(payload: jsonData)
     }
 

@@ -3,6 +3,7 @@
 //  ios
 //
 //  Copyright © 2019-2025 Tinode LLC. All rights reserved.
+//  Modified 2026: P006 authoritative hard-delete handling & contiguous maxDel cursor.
 //
 
 import Foundation
@@ -878,9 +879,23 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
         }
         listener?.onMetaSub(sub: sub!)
     }
-    private func routeMetaDel(clear: Int, delseq: [MsgRange]) {
-        store?.msgDelete(topic: self, delete: clear, deleteAllIn: delseq)
-        self.maxDel = clear
+    private func routeMetaDel(del: DelValues) {
+        let applied = store?.msgDelete(topic: self, del: del) ?? true
+        guard applied else {
+            return
+        }
+        let targetClear = max(del.clear, del.serverDel ?? 0)
+        if targetClear > 0 {
+            self.clear = targetClear
+        }
+        if del.hasMore == false {
+            let contiguous = del.serverDel ?? del.clear
+            if contiguous > self.maxDel {
+                self.maxDel = contiguous
+            }
+        } else if del.clear > self.maxDel {
+            self.maxDel = del.clear
+        }
         listener?.onData(data: nil)
     }
 
@@ -913,8 +928,8 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
             }
             self.routeMetaSub(meta: meta)
         }
-        if meta.del != nil {
-            routeMetaDel(clear: meta.del!.clear, delseq: meta.del!.delseq)
+        if let del = meta.del {
+            routeMetaDel(del: del)
         }
         if meta.tags != nil {
             routeMetaTags(tags: meta.tags!)
@@ -1236,9 +1251,19 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
                 sub.online = (.kOn == what)
             }
         case .kDel:
-            if let delseq = pres.delseq {
-                // TODO: fetch actual delseq. pres.delseq could be nil if message is forwarded from 'me' topic.
-                routeMetaDel(clear: pres.clear!, delseq: delseq)
+            if let delseq = pres.delseq, !delseq.isEmpty {
+                let applied = store?.msgDelete(topic: self, pres: pres) ?? true
+                if applied {
+                    if let clear = pres.clear, clear > 0 {
+                        self.clear = clear
+                    }
+                    if let clear = pres.clear, clear == self.maxDel + 1 {
+                        self.maxDel = clear
+                    }
+                    listener?.onData(data: nil)
+                }
+            } else if let clear = pres.clear, clear > 0 {
+                self.clear = clear
             }
         case .kTerm:
             topicLeft(unsub: false, code: ServerMessage.kStatusInternalServerError, reason: "term")
@@ -1419,10 +1444,14 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
             return self.tinode!.delMessage(
                 topicName: self.name, ranges: pendingDeletes, hard: hard)
                 .thenApply({ [weak self] msg in
-                        if let id = msg?.ctrl?.getIntParam(for: "del"), let s = self {
-                            s.clear = id
-                            s.maxDel = id
-                            _ = s.store?.msgDelete(topic: s, delete: id, deleteAllIn: pendingDeletes)
+                        if let id = msg?.ctrl?.getIntParam(for: "del"), id > 0, let s = self {
+                            let applied = s.store?.msgDelete(topic: s, delete: id, deleteAllIn: pendingDeletes) ?? true
+                            if applied {
+                                s.clear = id
+                                if id == s.maxDel + 1 {
+                                    s.maxDel = id
+                                }
+                            }
                         }
                         return nil
                     })
@@ -1430,16 +1459,44 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
         return nil
     }
 
+    internal func applyConfirmedDelete(ctrl: MsgServerCtrl, requestedRanges: [MsgRange], hard: Bool) {
+        if hard {
+            // Fail-closed: only apply local hard delete when the server confirms exact ranges.
+            guard let confirmedRanges = ctrl.delSeqParam, !confirmedRanges.isEmpty else {
+                return
+            }
+            let applied = store?.msgDeleteConfirmed(topic: self, ctrl: ctrl, requestedRanges: requestedRanges, hard: true) ?? true
+            guard applied else {
+                return
+            }
+            if let delId = ctrl.delIdParam, delId > 0 {
+                self.clear = delId
+                if delId == self.maxDel + 1 {
+                    self.maxDel = delId
+                }
+            }
+        } else if let delId = ctrl.delIdParam, delId > 0 {
+            let applied = store?.msgDeleteConfirmed(topic: self, ctrl: ctrl, requestedRanges: requestedRanges, hard: false) ?? true
+            guard applied else {
+                return
+            }
+            self.clear = delId
+            if delId == self.maxDel + 1 {
+                self.maxDel = delId
+            }
+        }
+    }
+
     private func delMessages(from fromId: Int, to toId: Int, hard: Bool) -> PromisedReply<ServerMessage> {
-        store?.msgMarkToDelete(topic: self, from: fromId, to: toId, markAsHard: hard)
+        let requestedRanges = [MsgRange(low: fromId, hi: toId)]
+        if !hard {
+            store?.msgMarkToDelete(topic: self, from: fromId, to: toId, markAsHard: false)
+        }
         if attached {
             return tinode!.delMessage(topicName: self.name, fromId: fromId, toId: toId, hard: hard).then(
                 onSuccess: { [weak self] msg in
-                    if let s = self, let delId = msg?.ctrl?.getIntParam(for: "del"), delId > 0 {
-                        s.clear = delId
-                        s.maxDel = delId
-                        s.store?.msgDelete(topic: s, delete: delId, deleteFrom: fromId, deleteTo: toId)
-                    }
+                    guard let s = self, let ctrl = msg?.ctrl else { return nil }
+                    s.applyConfirmedDelete(ctrl: ctrl, requestedRanges: requestedRanges, hard: hard)
                     return nil
                 })
         }
@@ -1450,19 +1507,14 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
     }
 
     private func delMessages(inRanges ranges: [MsgRange], hard: Bool) -> PromisedReply<ServerMessage> {
-        store?.msgMarkToDelete(topic: self, ranges: ranges, markAsHard: hard)
+        if !hard {
+            store?.msgMarkToDelete(topic: self, ranges: ranges, markAsHard: false)
+        }
         if attached {
             return tinode!.delMessage(topicName: self.name, ranges: ranges, hard: hard).then(
                 onSuccess: { [weak self] msg in
-                    if let s = self, let delId = msg?.ctrl?.getIntParam(for: "del"), delId > 0 {
-                        if (s.clear ?? 0) < delId {
-                            s.clear = delId
-                        }
-                        if s.maxDel < delId {
-                            s.maxDel = delId
-                        }
-                        s.store?.msgDelete(topic: s, delete: delId, deleteAllIn: ranges)
-                    }
+                    guard let s = self, let ctrl = msg?.ctrl else { return nil }
+                    s.applyConfirmedDelete(ctrl: ctrl, requestedRanges: ranges, hard: hard)
                     return nil
                 })
         }
@@ -1514,12 +1566,8 @@ open class Topic<DP: Codable & Mergeable, DR: Codable & Mergeable, SP: Codable, 
     }
     public func syncAll() -> PromisedReply<ServerMessage> {
         var result: PromisedReply<ServerMessage> = PromisedReply<ServerMessage>(value: ServerMessage())
-        // Soft deletes.
+        // Soft deletes only; hard deletes are never blindly replayed on reconnect (P006).
         if let r = self.sendPendingDeletes(hard: false) {
-            result = r
-        }
-        // Hard deletes.
-        if let r = self.sendPendingDeletes(hard: true) {
             result = r
         }
 

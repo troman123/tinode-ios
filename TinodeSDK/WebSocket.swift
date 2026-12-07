@@ -3,6 +3,7 @@
 //  TinodeSDK
 //
 //  Copyright © 2022 Tinode LLC. All rights reserved.
+//  Modified 2026: P005 explicit 2 MiB WebSocket maximumMessageSize.
 //
 
 import Foundation
@@ -34,9 +35,15 @@ class WebSocket: NSObject, URLSessionWebSocketDelegate, URLSessionDelegate {
         }
     }
 
+    /// Default maximum inbound WebSocket frame size (2 MiB) so server frames
+    /// up to typical 512 KiB limits plus JSON envelope overhead never trigger
+    /// URLSessionWebSocketTask's 1 MiB default EMSGSIZE disconnect.
+    static let defaultMaximumMessageSize = 2 * 1024 * 1024
+
     private var delegate: WebSocketConnectionDelegate?
     private var socket: URLSessionWebSocketTask!
     private var session: URLSession!
+    internal let maximumMessageSize: Int
     private let webSocketQueue: DispatchQueue = DispatchQueue(
         label: "co.tinode.tinodios.websocket",
         qos: .default,
@@ -52,7 +59,8 @@ class WebSocket: NSObject, URLSessionWebSocketDelegate, URLSessionDelegate {
     private var timeout: TimeInterval!
     private(set) var state: State = .unopened
 
-    init(timeout: TimeInterval, delegate: WebSocketConnectionDelegate?) {
+    init(timeout: TimeInterval, delegate: WebSocketConnectionDelegate?, maximumMessageSize: Int = WebSocket.defaultMaximumMessageSize) {
+        self.maximumMessageSize = maximumMessageSize
         super.init()
         self.timeout = timeout
         self.delegate = delegate
@@ -80,6 +88,7 @@ class WebSocket: NSObject, URLSessionWebSocketDelegate, URLSessionDelegate {
     func connect(req: URLRequest) {
         session = URLSession(configuration: .default, delegate: self, delegateQueue: delegateQueue)
         socket = session.webSocketTask(with: req)
+        socket.maximumMessageSize = maximumMessageSize
         state = .connecting
         socket.resume()
 

@@ -2,6 +2,7 @@
 //  JSONValue.swift
 //
 //  Copyright © 2019-2023 Tinode LLC. All rights reserved.
+//  Modified 2026: P006 numeric double/int64 compatibility accessors.
 //
 
 import Foundation
@@ -90,6 +91,21 @@ public enum JSONValue: Codable, Equatable {
             return Int64(val)
         case .int64(let val):
             return val
+        case .double(let val) where val.isFinite:
+            return Int64(val)
+        default:
+            return nil
+        }
+    }
+
+    public func asDouble() -> Double? {
+        switch self {
+        case .double(let val):
+            return val
+        case .int(let val):
+            return Double(val)
+        case .int64(let val):
+            return Double(val)
         default:
             return nil
         }

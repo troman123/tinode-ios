@@ -3,6 +3,7 @@
 //  ios
 //
 //  Copyright © 2019 Tinode. All rights reserved.
+//  Modified 2026: P006 structured delete metadata storage hooks.
 //
 
 import Foundation
@@ -238,6 +239,18 @@ public protocol Storage: AnyObject {
     @discardableResult
     func msgDelete(topic: TopicProto, delete id: Int, deleteAllIn ranges: [MsgRange]?) -> Bool
 
+    /// Structured delete log page received in `{meta del}` (P006).
+    @discardableResult
+    func msgDelete(topic: TopicProto, del: DelValues) -> Bool
+
+    /// Structured delete presence event received in `{pres what="del"}` (P006).
+    @discardableResult
+    func msgDelete(topic: TopicProto, pres: MsgServerPres) -> Bool
+
+    /// Authoritative delete confirmation received in `{ctrl}` (200 or 304) (P006).
+    @discardableResult
+    func msgDeleteConfirmed(topic: TopicProto, ctrl: MsgServerCtrl, requestedRanges: [MsgRange], hard: Bool) -> Bool
+
     // Set recv value for a given subscriber.
     @discardableResult
     func msgRecvByRemote(sub: SubscriptionProto, recv: Int?) -> Bool
@@ -300,4 +313,23 @@ public protocol Storage: AnyObject {
     /// - Returns:
     ///   Array of seq ID of edits ordered from newest to oldest.
     func getAllMsgVersions(fromTopic topic: TopicProto, forSeq seqId: Int, limit: Int?) -> [Int]?
+}
+
+public extension Storage {
+    @discardableResult
+    func msgDelete(topic: TopicProto, del: DelValues) -> Bool {
+        return msgDelete(topic: topic, delete: del.clear, deleteAllIn: del.delseq)
+    }
+
+    @discardableResult
+    func msgDelete(topic: TopicProto, pres: MsgServerPres) -> Bool {
+        return msgDelete(topic: topic, delete: pres.clear ?? 0, deleteAllIn: pres.delseq)
+    }
+
+    @discardableResult
+    func msgDeleteConfirmed(topic: TopicProto, ctrl: MsgServerCtrl, requestedRanges: [MsgRange], hard: Bool) -> Bool {
+        let delId = ctrl.delIdParam ?? 0
+        let ranges = ctrl.delSeqParam ?? requestedRanges
+        return msgDelete(topic: topic, delete: delId, deleteAllIn: ranges)
+    }
 }

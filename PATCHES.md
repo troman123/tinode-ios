@@ -184,3 +184,47 @@ owns the `1/2/4/8/16/30` second retry curve.
 **Upstream status.** Not yet submitted. Generic upstream candidate.
 
 **Removable after upstream merge.** Yes.
+
+---
+
+## P005 — Raise WebSocket `maximumMessageSize` to 2 MiB and bound outbound debug logging
+
+| Field | Value |
+|---|---|
+| Files | `TinodeSDK/WebSocket.swift`, `TinodeSDK/Tinode.swift` |
+| Type | Transport reliability & logging hygiene (generic) |
+| Upstream baseline | `a4db1251549c40b7aa4f269cd79234eb4c07baff` |
+
+**Reason.** `URLSessionWebSocketTask` defaults `maximumMessageSize` to 1 MiB (1,048,576 bytes). Servers configured with a 512 KiB `max_message_size` plus JSON framing or batched `{meta}` envelopes can approach or exceed 1 MiB and trigger `EMSGSIZE` disconnects. In addition, `Tinode.send(payload:)` logged the entire serialized JSON frame verbatim at debug level, causing large message bodies to flood unified logs.
+
+**Change.** `WebSocket.connect(req:)` sets `socket.maximumMessageSize = WebSocket.defaultMaximumMessageSize` (`2 * 1024 * 1024` bytes). `Tinode.send(payload:)` logs only the byte count when an outbound frame exceeds 2,048 bytes.
+
+**Verification.** `swift test` in `TinodeSDKTests` verifies `WebSocket.defaultMaximumMessageSize == 2 * 1024 * 1024`.
+
+**Upstream status.** Not yet submitted. Generic upstream candidate.
+
+**Removable after upstream merge.** Yes.
+
+---
+
+## P006 — Authoritative hard-delete wire parsing, contiguous `maxDel`, and no blind hard-delete replay
+
+| Field | Value |
+|---|---|
+| Files | `TinodeSDK/model/JSONValue.swift`, `TinodeSDK/model/ServerMessages.swift`, `TinodeSDK/Storage.swift`, `TinodeSDK/Topic.swift`, `TinodeSDK/Tinode.swift`, `TinodeSDKTests/TinodeSDKTests.swift` |
+| Type | Protocol & storage reliability (generic) |
+| Upstream baseline | `a4db1251549c40b7aa4f269cd79234eb4c07baff` |
+
+**Reason.** Upstream `Topic.delMessages(..., hard: true)` queued hard deletes in storage before server confirmation, allowing `syncAll()` to blindly replay rejected or disconnected hard deletes on reconnect, and unconditionally deleted local cache on any `200`/`304` `{ctrl}` response even if `delseq` was absent. Upstream `Topic.routePres(.kDel)` also blindly jumped `maxDel` over un-synced gaps, and `DelValues`/`MsgServerPres`/`MsgServerCtrl` did not surface structured delete log fields (`entries`, `has_more`, `server_del`, `hard`, `root_seq`, `actor`, `delseq`) or float `msgDelAge` server parameters.
+
+**Change.**
+- `JSONValue.swift` & `Tinode.swift`: accept JSON floats in `asInt64()`/`asDouble()` and expose `getServerDoubleLimit(for:withDefault:)` for parameters such as `msgDelAge`.
+- `ServerMessages.swift`: add `DelEntry`, extend `DelValues` (`entries`, `hasMore`, `serverDel`), extend `MsgServerPres` (`hard`, `rootSeq`), add `MsgServerCtrl` range/delete accessors (`delIdParam`, `delSeqParam`, `rootSeqParam`, `actorParam`) and HTTP status constants (`204`, `304`, `403`, `404`, `409`, `422`).
+- `Storage.swift`: add default-implemented `msgDelete(topic:del:)`, `msgDelete(topic:pres:)`, and `msgDeleteConfirmed(topic:ctrl:requestedRanges:hard:)` hooks preserving full compatibility for existing conformers.
+- `Topic.swift`: stop calling `msgMarkToDelete` for `hard: true`, stop replaying hard deletes in `syncAll()`, fail-closed when `200`/`304` lacks `delseq`, advance `clear`/`maxDel` only after `Storage` delete persistence returns `true`, and advance `maxDel` strictly contiguously on `{pres del}` / `{ctrl}` while honoring `has_more` / `server_del` on `{meta del}`.
+
+**Verification.** `swift test` in `TinodeSDKTests` passes all P005/P006 unit tests.
+
+**Upstream status.** Not yet submitted. Generic upstream candidate.
+
+**Removable after upstream merge.** Yes.
